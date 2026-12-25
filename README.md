@@ -27,7 +27,7 @@ the microphone on `localhost` or `https://`, so using it on a phone needs HTTPS 
   ads and shows.
 - It judges how things sound, not what is said. Music shows, sports, and trailers can look like
   ads, and quiet ads can look like shows.
-- The 10-second window means and the steadying step mean it can take 15 seconds or
+- The 10-second window and the steadying step mean it can take 15 seconds or
   more to notice that a break has started or ended.
 
 ## Test
