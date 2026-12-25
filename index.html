@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Is it an ad?</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body data-state="off">
+  <main>
+    <h1>Is it an ad?</h1>
+
+    <p id="verdict" role="status">Not listening</p>
+    <p id="detail">Put this device near your TV, then start listening.</p>
+
+    <div id="meter" aria-hidden="true"><div id="meter-fill"></div></div>
+
+    <button id="listen" type="button">Start listening</button>
+
+    <section>
+      <h2>Teach it</h2>
+      <p>Each press saves the last 10 seconds as an example, so wait until the ad or show has been on that long.</p>
+      <div class="buttons">
+        <button id="mark-ad" type="button" disabled>That was an ad</button>
+        <button id="mark-show" type="button" disabled>That was the show</button>
+      </div>
+      <p id="examples"></p>
+      <button id="forget" class="quiet" type="button" hidden>Forget all examples</button>
+    </section>
+
+    <section>
+      <h2>What it hears</h2>
+      <ul id="cues"></ul>
+    </section>
+
+    <footer>Audio is analysed on this device. It is never recorded or uploaded.</footer>
+  </main>
+</body>
+</html>

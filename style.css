@@ -1,0 +1,100 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f5f7, #15171b);
+  --text: light-dark(#1b1e24, #eceef2);
+  --muted: light-dark(#5a616e, #a0a7b4);
+  --line: light-dark(#d3d7de, #363b45);
+  --ad: light-dark(#b3400e, #ff9d6b);
+  --show: light-dark(#17649c, #7dbdf0);
+}
+
+body { --accent: var(--muted); }
+body[data-state="ad"] { --accent: var(--ad); }
+body[data-state="show"] { --accent: var(--show); }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+
+h1 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--muted); }
+h2 { margin: 0 0 .25rem; font-size: 1.125rem; }
+p { margin: 0 0 1rem; }
+
+#verdict {
+  margin: 1.5rem 0 .25rem;
+  font-size: clamp(2.5rem, 13vw, 4.5rem);
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--accent);
+}
+
+#detail { min-height: 3em; color: var(--muted); }
+
+#meter {
+  height: .5rem;
+  margin-bottom: 1.5rem;
+  background: var(--line);
+  border-radius: .25rem;
+  overflow: hidden;
+}
+
+#meter-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .5s linear;
+}
+
+button {
+  min-height: 2.75rem;
+  padding: .5rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { border-color: var(--text); }
+button:focus-visible { outline: 3px solid var(--show); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+#listen { background: var(--text); border-color: var(--text); color: var(--bg); }
+.quiet { padding-inline: 0; border-color: transparent !important; color: var(--muted); text-decoration: underline; }
+
+section { margin-top: 2.5rem; }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
+#examples { margin-bottom: 0; color: var(--muted); }
+
+#cues { margin: 0; padding: 0; list-style: none; }
+#cues li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+#cues span { color: var(--muted); }
+#cues [data-lean="ad"] span { color: var(--ad); }
+#cues [data-lean="show"] span { color: var(--show); }
+
+footer { margin-top: 2.5rem; font-size: .875rem; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  #meter-fill { transition: none; }
+}
