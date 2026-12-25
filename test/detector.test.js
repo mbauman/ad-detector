@@ -84,10 +84,26 @@ test("training stays finite with many extreme examples", () => {
   assert.ok(train(examples).every(Number.isFinite));
 });
 
-test("one odd second does not flip the verdict", () => {
+test("one odd second does not flip the verdict, but sustained evidence does", () => {
   const decision = new Decision();
   assert.equal(decision.update(0.1), "show");
+  for (let i = 0; i < 300; i++) decision.update(0.1);
   assert.equal(decision.update(1), "show");
-  for (let i = 0; i < 5; i++) decision.update(1);
-  assert.equal(decision.state, "ad");
+  let seconds = 1;
+  while (decision.update(0.95) !== "ad") seconds++;
+  assert.ok(seconds > 3 && seconds < 20, `took ${seconds} s`);
+});
+
+test("without evidence, belief drifts back to the usual share of ads", () => {
+  const decision = new Decision();
+  for (let i = 0; i < 20; i++) decision.update(1);
+  assert.ok(decision.probability > 0.95);
+  for (let i = 0; i < 3600; i++) decision.update(null);
+  assert.ok(Math.abs(decision.probability - 0.2) < 0.01);
+});
+
+test("extreme scores keep the belief finite", () => {
+  const decision = new Decision();
+  for (let i = 0; i < 5000; i++) decision.update(i < 2500 ? 0 : 1);
+  assert.ok(decision.probability > 0.95 && decision.probability < 1);
 });
