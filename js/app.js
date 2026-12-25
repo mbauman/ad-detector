@@ -118,7 +118,6 @@ function onFrame(samples) {
   session.x = raw && normalize(raw);
   renderCues(session.x);
   if (!session.x) {
-    decision.update(null);
     show("unsure", "Too quiet", "Turn the TV up or move this device closer.");
     return;
   }

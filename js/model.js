@@ -3,16 +3,15 @@
 
 import { FEATURES } from "./features.js";
 
-// The leading 1 in each input pairs with this bias. It is neutral because Decision
-// already accounts for ads being the minority of airtime.
-const PRIOR = [0, ...FEATURES.map((f) => f.weight)];
+// The leading 1 in each input pairs with this bias: ads are the minority of airtime.
+const PRIOR = [-0.8, ...FEATURES.map((f) => f.weight)];
 const PRIOR_STRENGTH = 2; // higher = more examples needed to overrule the starting guess
 const STEPS = 500;
 
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
 
-// Score from 0 (show) to 1 (ad) for normalized features x, judged on sound alone.
+// Probability that normalized features x came from an ad.
 export const predict = (weights, x) => sigmoid(dot(weights, [1, ...x]));
 
 // examples: [{ x: normalized features, ad: boolean }]
@@ -45,37 +44,15 @@ export function train(examples) {
   return weights;
 }
 
-// Typical lengths, in seconds, of a stretch of show and of an ad break.
-const SHOW_SECONDS = 12 * 60;
-const BREAK_SECONDS = 3 * 60;
-// Successive 10-second windows share 90% of their audio, so they are far from independent
-// evidence. Lower is steadier but slower to notice a change.
-const EVIDENCE_WEIGHT = 0.2;
-const MAX_CERTAINTY = 0.98; // never let one score count as proof
-
-const logit = (p) => Math.log(p / (1 - p));
-
-// Two-state hidden Markov model (ad or show), updated once a second.
+// Smooths per-second probabilities and only changes its mind on clear evidence.
 export class Decision {
   constructor() {
-    this.probability = BREAK_SECONDS / (BREAK_SECONDS + SHOW_SECONDS);
+    this.probability = null;
     this.state = "unsure";
-    this.started = false;
   }
 
-  // score: the classifier's output, or null for a second with nothing to judge.
-  update(score) {
-    // Predict: a break may have started or ended since the last update.
-    const p = this.probability;
-    this.probability = p * (1 - 1 / BREAK_SECONDS) + (1 - p) / SHOW_SECONDS;
-    if (score === null) return this.state;
-
-    // Update: the first window is all new audio, so it counts in full.
-    const weight = this.started ? EVIDENCE_WEIGHT : 1;
-    this.started = true;
-    const capped = Math.min(MAX_CERTAINTY, Math.max(1 - MAX_CERTAINTY, score));
-    this.probability = sigmoid(logit(this.probability) + weight * logit(capped));
-
+  update(p) {
+    this.probability = this.probability === null ? p : this.probability + 0.3 * (p - this.probability);
     if (this.probability > 0.65) this.state = "ad";
     else if (this.probability < 0.35) this.state = "show";
     return this.state;
