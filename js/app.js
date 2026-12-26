@@ -1,7 +1,7 @@
-import { Analyzer, FEATURES, FRAME_SIZE, WINDOW_SECONDS, normalize } from "./features.js";
-import { Decision, predict, train } from "./model.js";
+import { Analyzer, FEATURES, FRAME_SIZE } from "./features.js";
+import { Decision, normalize, score, train } from "./model.js";
 
-const STORAGE_KEY = "ad-detector-examples-v1";
+const STORAGE_KEY = "ad-detector-examples-v2";
 const MAX_EXAMPLES = 500;
 const VERDICTS = {
   ad: "It’s an ad",
@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 
 let examples = loadExamples();
 let weights = train(examples);
-let session = null; // { context, stream, analyzer, decision, frames, x } while listening
+let session = null; // { context, stream, analyzer, decision, x } while listening
 
 function loadExamples() {
   try {
@@ -61,7 +61,6 @@ async function start() {
       stream,
       analyzer: new Analyzer(context.sampleRate),
       decision: new Decision(),
-      frames: 0,
       x: null,
     };
     capture.port.onmessage = ({ data }) => onFrame(data);
@@ -103,27 +102,20 @@ function stop(reason = "Put this device near your TV, then start listening.") {
 function onFrame(samples) {
   if (!session) return; // a last frame can arrive after stopping
   const { analyzer, decision } = session;
-  analyzer.addFrame(samples);
+  if (!analyzer.addFrame(samples)) return; // the rest runs once a second
 
-  session.frames++;
-  if (session.frames % Math.round(analyzer.framesPerSecond) !== 0) return;
-
-  if (analyzer.progress < 1) {
-    const left = Math.ceil(WINDOW_SECONDS * (1 - analyzer.progress));
-    show("unsure", "Listening…", `First answer in about ${left} s.`);
-    return;
-  }
-
-  const raw = analyzer.summary();
-  session.x = raw && normalize(raw);
-  renderCues(session.x);
-  if (!session.x) {
+  session.x = null;
+  if (analyzer.tooQuiet) {
     show("unsure", "Too quiet", "Turn the TV up or move this device closer.");
-    return;
+  } else if (analyzer.secondsUntilReady) {
+    show("unsure", "Listening…", `First answer in about ${analyzer.secondsUntilReady} s.`);
+  } else {
+    session.x = normalize(analyzer.features());
+    const state = decision.update(score(weights, session.x));
+    const percent = Math.round(decision.probability * 100);
+    show(state, VERDICTS[state], `Ad score: ${percent} out of 100`, decision.probability);
   }
-  const state = decision.update(predict(weights, session.x));
-  const percent = Math.round(decision.probability * 100);
-  show(state, VERDICTS[state], `Ad score: ${percent} out of 100`, decision.probability);
+  renderCues(session.x);
 }
 
 function mark(ad) {
@@ -160,7 +152,7 @@ function renderExamples() {
   const shows = examples.length - ads;
   $("examples").textContent = examples.length
     ? `Examples saved: ${ads} ad, ${shows} show.`
-    : "No examples yet, so it’s using general rules of thumb.";
+    : "No examples yet, so it’s using what it learned from recorded broadcasts.";
   $("forget").hidden = !examples.length;
 }
 
@@ -168,7 +160,7 @@ $("listen").addEventListener("click", () => (session ? stop() : start()));
 $("mark-ad").addEventListener("click", () => mark(true));
 $("mark-show").addEventListener("click", () => mark(false));
 $("forget").addEventListener("click", () => {
-  if (confirm("Forget all examples and go back to the starting rules?")) setExamples([]);
+  if (confirm("Forget all examples and go back to the original weights?")) setExamples([]);
 });
 
 renderExamples();

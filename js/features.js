@@ -1,31 +1,45 @@
-// Turns raw audio into a handful of numbers describing the last WINDOW_SECONDS.
-// No browser APIs here, so it can be tested on its own.
+// Turns raw audio into a handful of numbers describing the sound right now, mostly relative to
+// how this programme usually sounds. No browser APIs here, so it can be tested on its own.
+
+import { Cadence } from "./cadence.js";
 
 export const FRAME_SIZE = 2048;
-export const WINDOW_SECONDS = 10;
-const BASELINE_SECONDS = 300;
+export const WARMUP_SECONDS = 20;
+const HISTORY_SECONDS = 300; // what counts as "usual"
 const QUIET_DB = -70;
 const BANDS = 24;
+const TONE_BANDS = 8; // coarser bands for comparing tone colour
 
-// center/scale map a raw value to roughly -1..1. weight is the starting guess at how
-// strongly the cue suggests an ad; model.js adjusts the weights from labelled examples.
+// The order here matches the learned weights in weights.js.
 export const FEATURES = [
-  { key: "level", label: "Louder than usual", center: 0, scale: 3, weight: 0.9 },
-  { key: "spread", label: "Changes in volume", center: 14, scale: 5, weight: -1.0 },
-  { key: "pauses", label: "Pauses", center: 0.15, scale: 0.1, weight: -0.8 },
-  { key: "beat", label: "Steady beat", center: 0.25, scale: 0.15, weight: 0.6 },
-  { key: "brightness", label: "Bright, crisp sound", center: 0, scale: 0.7, weight: 0.4 },
-  { key: "bass", label: "Bass", center: -12, scale: 6, weight: 0.2 },
-  { key: "activity", label: "Fast-changing sound", center: 4, scale: 1.5, weight: 0.2 },
+  { key: "shift", label: "Different from the usual sound" },
+  { key: "variety", label: "Keeps changing character" },
+  { key: "busy", label: "Busy sound" },
+  { key: "busier", label: "Busier than usual" },
+  { key: "gaps", label: "Gaps between sounds" },
+  { key: "swings", label: "Swings in volume" },
+  { key: "bassier", label: "More bass than usual" },
+  { key: "louder", label: "Louder than usual" },
+  { key: "cadence", label: "Cuts every 15 or 30 seconds" },
 ];
 
 const db = (power) => 10 * Math.log10(power + 1e-12);
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const rms = (xs) => Math.sqrt(mean(xs.map((x) => x * x)));
 
-function quantile(xs, q) {
+function median(xs) {
   const sorted = Float64Array.from(xs).sort();
-  return sorted[Math.round(q * (sorted.length - 1))];
+  return sorted[Math.round((sorted.length - 1) / 2)];
 }
+
+function deviation(xs) {
+  const average = mean(xs);
+  return rms(xs.map((x) => x - average));
+}
+
+// Average tone colour over some seconds, and the difference between two of them in dB.
+const averageTone = (seconds) => seconds[0].tone.map((_, i) => mean(seconds.map((s) => s.tone[i])));
+const toneDistance = (a, b) => rms(a.map((x, i) => x - b[i]));
 
 // In-place radix-2 FFT.
 export function fft(re, im) {
@@ -65,10 +79,12 @@ const HANN = Float64Array.from(
 
 export class Analyzer {
   constructor(sampleRate) {
-    this.framesPerSecond = sampleRate / FRAME_SIZE;
-    this.windowFrames = Math.round(WINDOW_SECONDS * this.framesPerSecond);
-    this.frames = [];
-    this.levels = []; // one level per summary() call, i.e. per second
+    this.framesPerSecond = Math.round(sampleRate / FRAME_SIZE);
+    this.cadence = new Cadence(sampleRate / FRAME_SIZE);
+    this.previousBands = null;
+    this.frames = []; // the second being collected
+    this.history = []; // finished seconds, oldest first; silent ones are left out
+    this.silentSeconds = 0;
 
     // Log-spaced bands from 60 Hz to 8 kHz (or as high as the microphone goes).
     this.binHz = sampleRate / FRAME_SIZE;
@@ -80,89 +96,99 @@ export class Analyzer {
     });
   }
 
+  // Returns true each time another second is complete.
   addFrame(samples) {
     const re = Float64Array.from(samples, (x, i) => x * HANN[i]);
     const im = new Float64Array(FRAME_SIZE);
     fft(re, im);
 
-    const bands = new Float64Array(BANDS);
+    const bandPower = new Float64Array(BANDS);
     let total = 1e-12;
     let bass = 0;
-    let weightedHz = 0;
     for (let bin = 1; bin < this.bandOfBin.length; bin++) {
       const band = this.bandOfBin[bin];
       if (band < 0) continue;
       const power = (re[bin] ** 2 + im[bin] ** 2) / FRAME_SIZE ** 2;
-      const hz = bin * this.binHz;
-      bands[band] += power;
+      bandPower[band] += power;
       total += power;
-      weightedHz += power * hz;
-      if (hz < 200) bass += power;
+      if (bin * this.binHz < 200) bass += power;
     }
+    const bands = Array.from(bandPower, db);
+    const previous = this.previousBands ?? bands;
+    this.previousBands = bands;
 
-    const bandDb = Array.from(bands, db);
-    const previous = this.frames.at(-1)?.bandDb ?? bandDb;
-    const changes = bandDb.map((x, i) => x - previous[i]);
+    const level = db(mean(Array.from(samples, (x) => x * x)));
+    this.cadence.addFrame(level);
     this.frames.push({
-      bandDb,
-      level: db(mean(Array.from(samples, (x) => x * x))),
-      brightness: Math.log2(Math.max(weightedHz / total, 60) / 1500),
+      bands,
+      level,
       bass: db(bass / total),
-      activity: mean(changes.map(Math.abs)),
-      onset: mean(changes.map((x) => Math.max(x, 0))),
+      onset: mean(bands.map((x, i) => Math.max(x - previous[i], 0))),
     });
-    if (this.frames.length > this.windowFrames) this.frames.shift();
+    if (this.frames.length < this.framesPerSecond) return false;
+    this.#finishSecond();
+    return true;
   }
 
-  // Fraction of the window collected so far.
-  get progress() {
-    return this.frames.length / this.windowFrames;
-  }
-
-  // Call once a second. Returns raw feature values, or null if it is too quiet to judge.
-  // Assumes at least one full window has been collected.
-  summary() {
-    const levels = this.frames.map((f) => f.level);
-    const loud = quantile(levels, 0.9);
-    if (loud < QUIET_DB) return null;
-
-    const level = db(mean(levels.map((x) => 10 ** (x / 10))));
-    this.levels.push(level);
-    if (this.levels.length > BASELINE_SECONDS) this.levels.shift();
-
-    // Spectral shape only means something while there is sound.
-    const audible = this.frames.filter((f) => f.level > loud - 20);
-    return {
-      level: level - quantile(this.levels, 0.5),
-      spread: loud - quantile(levels, 0.1),
-      pauses: levels.filter((x) => x < loud - 15).length / levels.length,
-      beat: this.#beat(),
-      brightness: mean(audible.map((f) => f.brightness)),
-      bass: mean(audible.map((f) => f.bass)),
-      activity: mean(audible.map((f) => f.activity)),
-    };
-  }
-
-  // Strength (0..1) of the best repeating pattern of onsets between 60 and 200 bpm.
-  #beat() {
-    const average = mean(this.frames.map((f) => f.onset));
-    const onsets = this.frames.map((f) => f.onset - average);
-    const energy = onsets.reduce((sum, x) => sum + x * x, 0);
-    if (energy < 1e-9) return 0;
-    let best = 0;
-    const longest = Math.ceil(this.framesPerSecond);
-    for (let lag = Math.floor(0.3 * this.framesPerSecond); lag <= longest; lag++) {
-      let sum = 0;
-      for (let i = lag; i < onsets.length; i++) sum += onsets[i] * onsets[i - lag];
-      best = Math.max(best, sum / energy);
+  #finishSecond() {
+    const { frames } = this;
+    this.frames = [];
+    const levels = frames.map((f) => f.level);
+    if (Math.max(...levels) < QUIET_DB) {
+      this.silentSeconds++;
+      return;
     }
-    return best;
-  }
-}
+    this.silentSeconds = 0;
 
-// Raw feature values -> clamped, comparable numbers for the model.
-export function normalize(raw) {
-  return FEATURES.map(({ key, center, scale }) =>
-    Math.max(-3, Math.min(3, (raw[key] - center) / scale)),
-  );
+    const width = BANDS / TONE_BANDS;
+    const tone = Array.from({ length: TONE_BANDS }, (_, i) =>
+      mean(frames.map((f) => mean(f.bands.slice(i * width, (i + 1) * width)))),
+    );
+    const overall = mean(tone);
+    this.history.push({
+      tone: tone.map((x) => x - overall), // so loudness doesn't count as tone
+      level: mean(levels),
+      range: Math.max(...levels) - Math.min(...levels),
+      busy: mean(frames.map((f) => f.onset)),
+      bass: mean(frames.map((f) => f.bass)),
+    });
+    if (this.history.length > HISTORY_SECONDS) this.history.shift();
+  }
+
+  get secondsUntilReady() {
+    return Math.max(0, WARMUP_SECONDS - this.history.length);
+  }
+
+  get tooQuiet() {
+    return this.silentSeconds >= 5;
+  }
+
+  // Raw feature values, in the order of FEATURES. Needs WARMUP_SECONDS of sound first.
+  features() {
+    const { history } = this;
+    const last10 = history.slice(-10);
+    const last30 = history.slice(-30);
+    const usual = (key) => median(history.map((s) => s[key]));
+    const average = (seconds, key) => mean(seconds.map((s) => s[key]));
+
+    // Tone colour of each 10-second block over the last minute, newest first.
+    const blocks = [];
+    for (let end = history.length; end >= 10 && blocks.length < 6; end -= 10) {
+      blocks.push(averageTone(history.slice(end - 10, end)));
+    }
+
+    const chance = this.cadence.probability;
+    const values = {
+      shift: toneDistance(blocks[0], averageTone(history)),
+      variety: mean(blocks.slice(1).map((block, i) => toneDistance(block, blocks[i]))),
+      busy: average(last30, "busy"),
+      busier: average(last10, "busy") - usual("busy"),
+      gaps: average(last30, "range"),
+      swings: deviation(last30.map((s) => s.level)),
+      bassier: average(last10, "bass") - usual("bass"),
+      louder: average(last30, "level") - usual("level"),
+      cadence: Math.log((chance + 1e-4) / (1 - chance + 1e-4)),
+    };
+    return FEATURES.map(({ key }) => values[key]);
+  }
 }
